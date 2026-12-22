@@ -82,7 +82,6 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
   List<String> _favoriteUris = const [];
   String _pinnedUri = '';
   bool _preferencesReady = false;
-  bool _pinChosenHere = false;
   int _previewToken = 0;
 
   @override
@@ -105,7 +104,7 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
       if (!mounted) return;
       setState(() {
         _favoriteUris = favorites;
-        if (!_pinChosenHere) _pinnedUri = last;
+        _pinnedUri = last;
         _preferencesReady = true;
       });
     } catch (_) {
@@ -142,7 +141,6 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
   }
 
   List<AlarmSound> get _visibleSounds {
-    if (!_preferencesReady) return widget.sounds;
     return arrangeAlarmSounds(
       widget.sounds,
       favoriteUris: _favoriteUris.toSet(),
@@ -174,28 +172,29 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
             ],
           ),
           Expanded(
-            child: ListView(
-              children: [
-                for (final sound in _visibleSounds)
-                  ListTile(
-                    title: Text(sound.name),
-                    trailing: _SoundActions(
-                      favorite: _favoriteUris.contains(sound.uri),
-                      selected: sound.uri == _selectedUri,
-                      onFavorite: () => _toggleFavorite(sound),
-                    ),
-                    onTap: () {
-                      setState(() {
-                        _selectedUri = sound.uri;
-                        _pinnedUri = sound.uri;
-                        _pinChosenHere = true;
-                      });
-                      widget.onSelected(sound);
-                      _preview(sound);
-                    },
+            child: !_preferencesReady
+                ? const Center(child: CircularProgressIndicator())
+                : ListView(
+                    children: [
+                      for (final sound in _visibleSounds)
+                        ListTile(
+                          key: ValueKey(sound.uri),
+                          title: Text(sound.name),
+                          trailing: _SoundActions(
+                            favorite: _favoriteUris.contains(sound.uri),
+                            selected: sound.uri == _selectedUri,
+                            onFavorite: () => _toggleFavorite(sound),
+                          ),
+                          onTap: () {
+                            setState(() {
+                              _selectedUri = sound.uri;
+                            });
+                            widget.onSelected(sound);
+                            _preview(sound);
+                          },
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ],
       ),

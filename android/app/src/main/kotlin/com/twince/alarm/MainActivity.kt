@@ -124,7 +124,7 @@ class MainActivity : FlutterActivity() {
                     result.error("invalid_alarm", "Missing alarm", null)
                     return
                 }
-                val saved = AlarmRepository.saveAndSchedule(this, AlarmStore.fromArgs(args))
+                val saved = AlarmRepository.saveAndSchedule(this, AlarmStore.fromArgs(args), args["preserveSnooze"] == true)
                 result.success(payload(saved))
             }
             "deleteAlarm" -> {

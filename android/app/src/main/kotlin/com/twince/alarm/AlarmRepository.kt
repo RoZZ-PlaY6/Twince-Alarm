@@ -9,10 +9,10 @@ data class SaveResult(
 
 /** Saves an alarm and mirrors it into AlarmManager. Shared by Flutter and IPC. */
 object AlarmRepository {
-    fun saveAndSchedule(context: Context, alarm: TwinceAlarm): SaveResult {
+    fun saveAndSchedule(context: Context, alarm: TwinceAlarm, preserveSnooze: Boolean = false): SaveResult {
         val saved = AlarmStore.upsert(context, alarm)
         val error = try {
-            AlarmScheduler.cancelSnooze(context, saved.id)
+            if (!preserveSnooze || !saved.enabled) AlarmScheduler.cancelSnooze(context, saved.id)
             if (saved.enabled) {
                 AlarmScheduler.schedule(context, saved)
             } else {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.TextView
 import java.util.Locale
@@ -17,6 +18,7 @@ import java.util.Locale
  */
 class AlarmRingActivity : android.app.Activity() {
     private lateinit var request: RingRequest
+    private val consumedVolumeKeys = mutableSetOf<Int>()
     private val stateListener: (Long?) -> Unit = { token ->
         if (::request.isInitialized && token != request.token) finish()
     }
@@ -40,6 +42,22 @@ class AlarmRingActivity : android.app.Activity() {
     override fun onDestroy() {
         RingState.removeListener(stateListener)
         super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                ::request.isInitialized && RingState.isActive(request.token)
+            ) {
+                if (consumedVolumeKeys.add(key)) {
+                    startService(request.serviceIntent(this, AlarmRingService.ACTION_SILENCE))
+                }
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_UP && consumedVolumeKeys.remove(key)) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     @Deprecated("Back closes nothing while the alarm is ringing.")

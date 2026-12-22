@@ -1,19 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:twince_alarm/models/alarm_item.dart';
+import 'package:twince_alarm/models/imported_plan.dart';
 import 'package:twince_alarm/screens/edit_alarm_screen.dart';
+import 'package:twince_alarm/screens/bulk_edit_alarm_screen.dart';
 import 'package:twince_alarm/screens/backup_screen.dart';
 import 'package:twince_alarm/screens/ringing_screen.dart';
 import 'package:twince_alarm/services/alarm_bridge.dart';
+import 'package:twince_alarm/services/plan_repository.dart' show stableAlarmId;
+import 'package:twince_alarm/services/plan_storage.dart';
 import 'package:twince_alarm/theme/twince_theme.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.connectPlatform = true, this.onRestored});
+  const HomeScreen({
+    super.key,
+    this.connectPlatform = true,
+    this.onRestored,
+    this.onPlanLinksChanged,
+    this.active = true,
+  });
 
   final bool connectPlatform;
   final Future<void> Function()? onRestored;
+  final Future<void> Function()? onPlanLinksChanged;
+  final bool active;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -26,9 +39,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<AlarmEvent>? _events;
   DateTime _now = DateTime.now();
   List<AlarmItem> _alarms = const [];
+  List<ImportedPlan> _plans = const [];
+  final Set<String> _expandedPlans = {};
   AlarmPermissions _permissions = AlarmPermissions.granted;
   bool _loading = true;
   bool _bootstrapped = false;
+  int _reloadGeneration = 0;
 
   @override
   void initState() {
@@ -48,6 +64,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _reload();
     }, onError: (_) {});
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  @override
+  void didUpdateWidget(HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.connectPlatform && widget.active && !oldWidget.active) _reload();
   }
 
   @override
@@ -86,10 +108,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _reload() async {
+    final generation = ++_reloadGeneration;
     try {
       final alarms = await _bridge.getAlarms();
+      final rawPlans = await createPlanStorage().read() ?? '';
+      final plans = decodePlanLibraryDocument(rawPlans).plans;
       final permissions = await _bridge.permissions();
-      if (!mounted) return;
+      if (!mounted || generation != _reloadGeneration) return;
       alarms.sort((a, b) {
         final byTime = (a.hour * 60 + a.minute).compareTo(
           b.hour * 60 + b.minute,
@@ -98,12 +123,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
       setState(() {
         _alarms = alarms;
+        _plans = plans;
         _permissions = permissions;
         _loading = false;
         _now = DateTime.now();
       });
     } on PlatformException catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _reloadGeneration) return;
       setState(() => _loading = false);
       _toast(error.message ?? 'Could not load alarms');
     }
@@ -178,6 +204,122 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } on PlatformException catch (error) {
       _toast(error.message ?? 'Could not update the alarm');
     }
+  }
+
+  Future<void> _editPlan(ImportedPlan plan, List<AlarmItem> alarms) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BulkEditAlarmScreen(
+          planName: plan.title,
+          alarmIds: alarms.map((alarm) => alarm.id).toSet(),
+        ),
+      ),
+    );
+    await _reload();
+  }
+
+  Future<void> _deletePlanAlarms(
+    ImportedPlan plan,
+    List<AlarmItem> alarms,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete all alarms?'),
+        content: Text(
+          'Delete ${alarms.length} alarms from ${plan.title}? The plan and its tasks will remain.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    var deleted = 0;
+    final deletedIds = <int>{};
+    final storage = createPlanStorage();
+    Map<String, dynamic>? document;
+    final originalLinks = <Map, Object?>{};
+    var linksChanged = false;
+    try {
+      final raw = await storage.read();
+      document = jsonDecode(raw ?? '') as Map<String, dynamic>;
+      final currentPlans = decodePlanLibraryDocument(raw!).plans;
+      final owners = <int, String>{};
+      for (final currentPlan in currentPlans) {
+        for (final task in currentPlan.tasks) {
+          if (task.alarmId == -1) continue;
+          final id = task.alarmId > 0
+              ? task.alarmId
+              : stableAlarmId(currentPlan.sourcePlanId, task.sourceTaskId);
+          owners.putIfAbsent(id, () => currentPlan.sourcePlanId);
+        }
+      }
+      final currentIds = (await _bridge.getAlarms())
+          .where((alarm) => owners[alarm.id] == plan.sourcePlanId)
+          .map((alarm) => alarm.id)
+          .toSet();
+      final confirmedIds = alarms.map((alarm) => alarm.id).toSet();
+      if (currentIds.length != confirmedIds.length ||
+          !currentIds.containsAll(confirmedIds)) {
+        throw const FormatException(
+          'Plan alarms changed; refresh and try again',
+        );
+      }
+      final plans = document['plans'] as List;
+      final matching = plans
+          .whereType<Map>()
+          .where((item) => item['sourcePlanId'] == plan.sourcePlanId)
+          .toList();
+      if (matching.length != 1) {
+        throw const FormatException('Plan changed; refresh and try again');
+      }
+      final tasks = matching.single['tasks'] as List;
+      for (final item in tasks) {
+        final task = item as Map;
+        originalLinks[task] = task['alarmId'];
+        task['alarmId'] = -1;
+      }
+      linksChanged = true;
+      await storage.write(jsonEncode(document));
+      await widget.onPlanLinksChanged?.call();
+      for (final alarm in alarms) {
+        await _bridge.delete(alarm.id);
+        deletedIds.add(alarm.id);
+        deleted++;
+      }
+    } catch (error) {
+      if (linksChanged && document != null) {
+        try {
+          for (final entry in originalLinks.entries) {
+            final oldId = entry.value is int && (entry.value as int) > 0
+                ? entry.value as int
+                : stableAlarmId(
+                    plan.sourcePlanId,
+                    entry.key['sourceTaskId'] as String,
+                  );
+            if (!deletedIds.contains(oldId)) entry.key['alarmId'] = entry.value;
+          }
+          await storage.write(jsonEncode(document));
+          await widget.onPlanLinksChanged?.call();
+        } catch (_) {
+          _toast(
+            'Could not restore plan links after deletion failed. Check the plan and alarms.',
+          );
+          await _reload();
+          return;
+        }
+      }
+      _toast('Could not delete all alarms: $error. $deleted deleted.');
+    }
+    await _reload();
   }
 
   Future<void> _openPreview() async {
@@ -355,15 +497,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   else if (_alarms.isEmpty)
                     const _EmptyAlarms()
                   else
-                    ..._alarms.map(
-                      (alarm) => _AlarmCard(
-                        alarm: alarm,
-                        use24: use24,
-                        now: _now,
-                        onTap: () => _openEditor(alarm),
-                        onToggle: (value) => _toggle(alarm, value),
-                      ),
-                    ),
+                    ..._alarmRows(use24),
                 ],
               ),
               Positioned(
@@ -376,6 +510,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  List<Widget> _alarmRows(bool use24) {
+    final membership = <int, ImportedPlan>{};
+    for (final plan in _plans) {
+      for (final task in plan.tasks) {
+        if (task.alarmId == -1) continue;
+        final id = task.alarmId > 0
+            ? task.alarmId
+            : stableAlarmId(plan.sourcePlanId, task.sourceTaskId);
+        membership.putIfAbsent(id, () => plan);
+      }
+    }
+    final groups = <String, List<AlarmItem>>{};
+    for (final alarm in _alarms) {
+      final plan = membership[alarm.id];
+      if (plan != null)
+        groups.putIfAbsent(plan.sourcePlanId, () => []).add(alarm);
+    }
+    Widget alarmRow(AlarmItem alarm) => _AlarmCard(
+      key: ValueKey('alarm-${alarm.id}'),
+      alarm: alarm,
+      use24: use24,
+      now: _now,
+      onTap: () => _openEditor(alarm),
+      onToggle: (value) => _toggle(alarm, value),
+    );
+    final shown = <String>{};
+    return [
+      for (final alarm in _alarms)
+        if (membership[alarm.id] case final plan?)
+          if (shown.add(plan.sourcePlanId))
+            _PlanAlarmCard(
+              key: ValueKey('plan-${plan.sourcePlanId}'),
+              plan: plan,
+              alarms: groups[plan.sourcePlanId]!,
+              expanded: _expandedPlans.contains(plan.sourcePlanId),
+              onEdit: () => _editPlan(plan, groups[plan.sourcePlanId]!),
+              onDelete: () =>
+                  _deletePlanAlarms(plan, groups[plan.sourcePlanId]!),
+              onToggle: () => setState(() {
+                if (!_expandedPlans.add(plan.sourcePlanId))
+                  _expandedPlans.remove(plan.sourcePlanId);
+              }),
+              children: [
+                for (final item in groups[plan.sourcePlanId]!) alarmRow(item),
+              ],
+            )
+          else
+            const SizedBox.shrink()
+        else
+          alarmRow(alarm),
+    ];
   }
 
   ({AlarmItem alarm, DateTime when})? _soonest() {
@@ -477,8 +664,121 @@ class _EmptyAlarms extends StatelessWidget {
   }
 }
 
+class _PlanAlarmCard extends StatelessWidget {
+  const _PlanAlarmCard({
+    super.key,
+    required this.plan,
+    required this.alarms,
+    required this.expanded,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+    required this.children,
+  });
+
+  final ImportedPlan plan;
+  final List<AlarmItem> alarms;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final days = alarms.expand((alarm) => alarm.repeatDays).toSet().toList()
+      ..sort();
+    final once = alarms.any((alarm) => alarm.repeatDays.isEmpty);
+    final repeats = days.isEmpty
+        ? 'Once'
+        : '${repeatLabel(days)}${once ? ' · Once' : ''}';
+    final activeCount = alarms.where((alarm) => alarm.enabled).length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: TwinceColors.card.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              key: ValueKey('plan-header-${plan.sourcePlanId}'),
+              onTap: onToggle,
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 16,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: TwinceColors.cyan.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            plan.title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$repeats · $activeCount active ${activeCount == 1 ? 'alarm' : 'alarms'}',
+                            style: const TextStyle(
+                              color: TwinceColors.muted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: onEdit,
+                      child: const Text('Edit all'),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Plan options',
+                      onSelected: (_) => onDelete(),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text(
+                            'Delete all',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: Column(children: children),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _AlarmCard extends StatelessWidget {
   const _AlarmCard({
+    super.key,
     required this.alarm,
     required this.use24,
     required this.now,

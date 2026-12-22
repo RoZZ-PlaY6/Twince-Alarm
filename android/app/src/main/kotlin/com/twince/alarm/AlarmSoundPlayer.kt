@@ -37,6 +37,12 @@ class AlarmSoundPlayer(context: Context) {
     }
 
     fun stop() {
+        silenceTone()
+        vibrator?.cancel()
+        vibrator = null
+    }
+
+    fun silenceTone() {
         playing = false
         player?.let { media ->
             media.setOnPreparedListener(null)
@@ -48,8 +54,6 @@ class AlarmSoundPlayer(context: Context) {
             media.release()
         }
         player = null
-        vibrator?.cancel()
-        vibrator = null
         abandonFocus()
     }
 

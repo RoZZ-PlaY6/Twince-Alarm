@@ -33,6 +33,8 @@ class _AppShellState extends State<AppShell> {
           HomeScreen(
             key: ValueKey('home-$_restoreGeneration'),
             connectPlatform: widget.connectPlatform,
+            active: _index == _alarmTab,
+            onPlanLinksChanged: _plans.load,
             onRestored: () async {
               await _plans.load();
               if (mounted) setState(() => _restoreGeneration++);

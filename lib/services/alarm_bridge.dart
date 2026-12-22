@@ -50,9 +50,11 @@ class AlarmBridge {
     _testMemory = null;
   }
 
-  late final Stream<AlarmEvent> _platformEvents = _events.receiveBroadcastStream().map((raw) {
-    return AlarmEvent.fromMap(Map<dynamic, dynamic>.from(raw as Map));
-  });
+  late final Stream<AlarmEvent> _platformEvents = _events
+      .receiveBroadcastStream()
+      .map((raw) {
+        return AlarmEvent.fromMap(Map<dynamic, dynamic>.from(raw as Map));
+      });
 
   Stream<AlarmEvent> get events =>
       _memory != null ? const Stream<AlarmEvent>.empty() : _platformEvents;
@@ -64,13 +66,16 @@ class AlarmBridge {
     return _maps(raw).map(AlarmItem.fromMap).toList();
   }
 
-  Future<AlarmItem> upsert(AlarmItem alarm) async {
+  Future<AlarmItem> upsert(
+    AlarmItem alarm, {
+    bool preserveSnooze = false,
+  }) async {
     final memory = _memory;
     if (memory != null) return memory.upsert(alarm);
-    final raw = await _methods.invokeMethod<dynamic>(
-      'upsertAlarm',
-      alarm.toMap(),
-    );
+    final raw = await _methods.invokeMethod<dynamic>('upsertAlarm', {
+      ...alarm.toMap(),
+      if (preserveSnooze) 'preserveSnooze': true,
+    });
     return AlarmItem.fromMap(_map(raw));
   }
 
@@ -163,13 +168,14 @@ class AlarmBridge {
   }
 
   /// URI of the sound last chosen in the alarm editor. Empty is the default tone.
-  Future<String> loadLastAlarmSound() async {
+  Future<String> loadLastAlarmSound({bool strict = false}) async {
     final memory = _memory;
     if (memory != null) return memory.lastAlarmSound;
     try {
       final raw = await _methods.invokeMethod<dynamic>('loadLastAlarmSound');
       return raw as String? ?? '';
     } on PlatformException {
+      if (strict) rethrow;
       return '';
     }
   }
@@ -187,16 +193,21 @@ class AlarmBridge {
     }
   }
 
-  Future<List<String>> loadFavoriteAlarmSounds() async {
+  Future<List<String>> loadFavoriteAlarmSounds({bool strict = false}) async {
     final memory = _memory;
     if (memory != null) return List<String>.of(memory.favoriteAlarmSounds);
     try {
       final raw = await _methods.invokeMethod<dynamic>(
         'loadFavoriteAlarmSounds',
       );
-      if (raw is! List) return const [];
+      if (raw is! List) {
+        if (strict)
+          throw const FormatException('Invalid favorite sound preferences');
+        return const [];
+      }
       return raw.map((item) => item.toString()).toList();
     } on PlatformException {
+      if (strict) rethrow;
       return const [];
     }
   }

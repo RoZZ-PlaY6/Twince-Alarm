@@ -18,11 +18,15 @@ class MemoryPlanStorage implements PlanStorage {
 }
 
 abstract class PlanAlarmGateway {
+  Future<List<AlarmItem>> getAlarms();
   Future<AlarmItem> upsert(AlarmItem alarm);
   Future<void> delete(int id);
 }
 
 class BridgePlanAlarmGateway implements PlanAlarmGateway {
+  @override
+  Future<List<AlarmItem>> getAlarms() => AlarmBridge.instance.getAlarms();
+
   @override
   Future<AlarmItem> upsert(AlarmItem alarm) =>
       AlarmBridge.instance.upsert(alarm);
@@ -71,7 +75,7 @@ class PlanRepository {
       if (raw.trim().isNotEmpty) {
         await _storage.write(encodePlanLibrary(plans, weekCycle: weekCycle));
         if (document.legacyMapping) {
-          await reconcile(DateTime.now());
+          await reconcile(DateTime.now(), migrateWeekTags: true);
         }
       }
     } catch (_) {
@@ -114,9 +118,10 @@ class PlanRepository {
     };
     final savedTasks = <ImportedTask>[];
     for (final task in preview.plan.tasks) {
-      final alarmId =
-          previous[task.sourceTaskId]?.alarmId ??
-          stableAlarmId(preview.plan.sourcePlanId, task.sourceTaskId);
+      final oldId = previous[task.sourceTaskId]?.alarmId ?? 0;
+      final alarmId = oldId > 0
+          ? oldId
+          : stableAlarmId(preview.plan.sourcePlanId, task.sourceTaskId);
       final alarm = AlarmItem(
         id: alarmId,
         hour: task.hour,
@@ -152,14 +157,25 @@ class PlanRepository {
     return stored;
   }
 
-  Future<void> reconcile(DateTime now) async {
+  Future<void> reconcile(DateTime now, {bool migrateWeekTags = false}) async {
     dateOnly(now);
+    final current = {
+      for (final alarm in await _alarms.getAlarms()) alarm.id: alarm,
+    };
     for (final plan in plans) {
       for (final task in plan.tasks) {
+        if (task.alarmId == -1) continue;
         final alarmId = task.alarmId > 0
             ? task.alarmId
             : stableAlarmId(plan.sourcePlanId, task.sourceTaskId);
-        await _alarms.upsert(_alarmFor(task, alarmId));
+        final existing = current[alarmId];
+        await _alarms.upsert(
+          existing == null
+              ? _alarmFor(task, alarmId)
+              : existing.copyWith(
+                  weekTags: migrateWeekTags ? task.weekTags : null,
+                ),
+        );
       }
     }
   }

@@ -86,13 +86,15 @@ void main() {
     messenger.setMockMethodCallHandler(backupChannel, null);
   });
 
-  test('exports and resolves all persisted data without device URIs', () async {
+  test('exports and resolves all persisted data', () async {
     final service = BackupService();
     final raw = await service.create();
-    expect(raw, isNot(contains('content://')));
     final data = BackupService.validate(raw);
     expect(data['planLibrary'], library);
-    expect((data['alarms'] as List).single['sound'], 'Bell');
+    expect((data['alarms'] as List).single['sound'], {
+      'uri': 'content://tone/1',
+      'name': 'Bell',
+    });
     await service.restore(data);
     expect((restored!['alarms'] as List).single, alarm);
     expect(jsonDecode(restored!['planLibrary'] as String), library);
@@ -107,7 +109,7 @@ void main() {
       expect(() => BackupService.validate('{'), throwsFormatException);
       for (final change in [
         {'app': 'com.twince'},
-        {'schemaVersion': 2},
+        {'schemaVersion': 3},
         {'alarms': []},
         {'createdAt': 'bad'},
       ]) {
@@ -117,6 +119,139 @@ void main() {
         );
       }
       expect(restored, isNull);
+    },
+  );
+
+  test(
+    'round trips persisted alarms and sound favorites after changes',
+    () async {
+      var storedAlarms = <Map<String, Object?>>[
+        {...alarm, 'label': 'Updated', 'soundUri': 'content://tone/1'},
+        {
+          ...alarm,
+          'id': 8,
+          'label': 'Evening',
+          'enabled': false,
+          'hour': 22,
+          'minute': 45,
+          'repeatDays': <int>[],
+          'weekTags': <String>[],
+          'soundUri': '',
+        },
+      ];
+      var storedFavorites = <String>['content://tone/1'];
+      var storedLast = 'content://tone/1';
+      var storedPlans = jsonEncode(library);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(alarmsChannel, (call) async {
+        switch (call.method) {
+          case 'getAlarms':
+            return storedAlarms;
+          case 'listAlarmSounds':
+            return [
+              {'name': 'Default alarm', 'uri': ''},
+              {'name': 'Bell', 'uri': 'content://tone/1'},
+            ];
+          case 'loadPlanLibrary':
+            return storedPlans;
+          case 'loadLastAlarmSound':
+            return storedLast;
+          case 'loadFavoriteAlarmSounds':
+            return storedFavorites;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(backupChannel, (call) async {
+        if (call.method == 'restore') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          storedAlarms = (args['alarms'] as List)
+              .map((a) => Map<String, Object?>.from(a as Map))
+              .toList();
+          storedFavorites = List<String>.from(args['favoriteSounds'] as List);
+          storedLast = args['lastSound'] as String;
+          storedPlans = args['planLibrary'] as String;
+          return {'exactAlarm': true};
+        }
+        return null;
+      });
+      final service = BackupService();
+      var exported = BackupService.validate(await service.create());
+      expect((exported['sounds'] as Map)['favorites'], hasLength(1));
+      storedFavorites = [];
+      exported = BackupService.validate(await service.create());
+      expect((exported['sounds'] as Map)['favorites'], isEmpty);
+      storedFavorites = ['content://tone/1'];
+      exported = BackupService.validate(await service.create());
+      final originals = storedAlarms
+          .map((a) => Map<String, Object?>.from(a))
+          .toList();
+      storedAlarms = [];
+      storedFavorites = [];
+      storedLast = '';
+      storedPlans = '';
+      await service.restore(exported);
+      expect(storedAlarms, originals);
+      expect(storedFavorites, ['content://tone/1']);
+      expect(storedLast, 'content://tone/1');
+      expect(jsonDecode(storedPlans), library);
+    },
+  );
+
+  test('imports version 1 and skips unavailable favorite sounds', () async {
+    final data = BackupService.validate(await BackupService().create());
+    data['schemaVersion'] = 1;
+    (data['alarms'] as List).single['sound'] = 'Bell';
+    data['sounds'] = {
+      'last': 'Bell',
+      'favorites': ['Bell', 'Missing', 'Bell'],
+    };
+    final validated = BackupService.validate(jsonEncode(data));
+    final result = await BackupService().restore(validated);
+    expect(result['missingSounds'], isTrue);
+    expect(restored!['favoriteSounds'], ['content://tone/1']);
+  });
+
+  test('preserves an unlisted ringtone identifier in the export', () async {
+    alarm['soundUri'] = 'content://missing';
+    addTearDown(() => alarm['soundUri'] = 'content://tone/1');
+    final service = BackupService();
+    final data = BackupService.validate(await service.create());
+    expect((data['alarms'] as List).single['sound'], {
+      'uri': 'content://missing',
+      'name': null,
+    });
+    final result = await service.restore(data);
+    expect(result['missingSounds'], isTrue);
+    expect((restored!['alarms'] as List).single['soundUri'], '');
+  });
+
+  test(
+    'does not export empty preferences when reading favorites fails',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(alarmsChannel, (call) async {
+        switch (call.method) {
+          case 'getAlarms':
+            return [alarm];
+          case 'listAlarmSounds':
+            return [
+              {'name': 'Bell', 'uri': 'content://tone/1'},
+            ];
+          case 'loadPlanLibrary':
+            return jsonEncode(library);
+          case 'loadLastAlarmSound':
+            return '';
+          case 'loadFavoriteAlarmSounds':
+            throw PlatformException(code: 'storage_error');
+        }
+        return null;
+      });
+      await expectLater(
+        BackupService().create(),
+        throwsA(isA<PlatformException>()),
+      );
     },
   );
 }

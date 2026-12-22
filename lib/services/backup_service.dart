@@ -4,8 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:twince_alarm/services/alarm_bridge.dart';
 import 'package:twince_alarm/services/plan_week.dart';
 
-/// Version 1 uses sound titles, never Android content URIs. Titles are resolved
-/// against the destination device and missing/ambiguous tones use the default.
 class BackupService {
   BackupService({AlarmBridge? bridge})
     : _bridge = bridge ?? AlarmBridge.instance;
@@ -14,16 +12,15 @@ class BackupService {
 
   Future<String> create() async {
     final sounds = await _bridge.listSounds();
-    String? name(String uri) {
+    Object? sound(String uri) {
       if (uri.isEmpty) return null;
       final matches = sounds.where((s) => s.uri == uri).toList();
-      if (matches.length != 1 ||
-          sounds.where((s) => s.name == matches.first.name).length != 1) {
-        throw FormatException(
-          'A selected sound cannot be identified portably. Choose a listed, uniquely named alarm sound and try again.',
-        );
-      }
-      return matches.first.name;
+      return {
+        'uri': uri,
+        'name': matches.length == 1 && matches.single.name.isNotEmpty
+            ? matches.single.name
+            : null,
+      };
     }
 
     final alarms = await _bridge.getAlarms();
@@ -33,7 +30,7 @@ class BackupService {
         : jsonDecode(rawPlans);
     final data = {
       'app': 'com.twince.alarm',
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'createdAt': DateTime.now().toUtc().toIso8601String(),
       'alarms': [
         for (final alarm in alarms)
@@ -45,16 +42,17 @@ class BackupService {
             'subtitle': alarm.subtitle,
             'enabled': alarm.enabled,
             'vibrate': alarm.vibrate,
-            'sound': name(alarm.soundUri),
+            'sound': sound(alarm.soundUri),
             'repeatDays': alarm.repeatDays,
             'weekTags': alarm.weekTags,
           },
       ],
       'planLibrary': plans,
       'sounds': {
-        'last': name(await _bridge.loadLastAlarmSound()),
+        'last': sound(await _bridge.loadLastAlarmSound(strict: true)),
         'favorites': [
-          for (final uri in await _bridge.loadFavoriteAlarmSounds()) name(uri),
+          for (final uri in await _bridge.loadFavoriteAlarmSounds(strict: true))
+            sound(uri),
         ],
       },
     };
@@ -103,6 +101,19 @@ class BackupService {
     var missing = false;
     String resolve(Object? value) {
       if (value == null) return '';
+      if (value is Map) {
+        final uri = value['uri'];
+        final name = value['name'];
+        final exact = available
+            .where((s) => s.uri == uri && (name == null || s.name == name))
+            .toList();
+        if (exact.length == 1) return exact.single.uri;
+        value = name;
+        if (value == null) {
+          missing = true;
+          return '';
+        }
+      }
       final matches = available
           .where((s) => s.name == value && s.uri.isNotEmpty)
           .toList();
@@ -124,7 +135,8 @@ class BackupService {
     final favorites = <String>[];
     for (final sound in sounds['favorites'] as List) {
       final uri = resolve(sound);
-      if (!favorites.contains(uri)) favorites.add(uri);
+      if ((sound == null || uri.isNotEmpty) && !favorites.contains(uri))
+        favorites.add(uri);
     }
     final result = await _channel.invokeMapMethod<String, bool>('restore', {
       'alarms': alarms,
@@ -150,7 +162,8 @@ class BackupService {
         'This is not a Twince Alarm backup. Twince backups are not compatible.',
       );
     }
-    if (decoded['schemaVersion'] is! int || decoded['schemaVersion'] != 1) {
+    if (decoded['schemaVersion'] is! int ||
+        ![1, 2].contains(decoded['schemaVersion'])) {
       throw const FormatException('This backup version is not supported.');
     }
     if (decoded['createdAt'] is! String ||
@@ -161,9 +174,18 @@ class BackupService {
         throw FormatException('Invalid backup: $part.');
     bool integer(Object? value, int min, int max) =>
         value is int && value >= min && value <= max;
-    bool sound(Object? value) =>
-        value == null ||
-        value is String && value.isNotEmpty && !value.contains('://');
+    bool sound(Object? value) {
+      if (value == null) return true;
+      if (decoded['schemaVersion'] == 1) {
+        return value is String && value.isNotEmpty && !value.contains('://');
+      }
+      return value is Map &&
+          value['uri'] is String &&
+          (value['uri'] as String).isNotEmpty &&
+          (value['name'] == null ||
+              value['name'] is String && (value['name'] as String).isNotEmpty);
+    }
+
     final alarms = decoded['alarms'];
     if (alarms is! List) invalid('alarms must be a list');
     final ids = <int>{};
@@ -246,8 +268,9 @@ class BackupService {
               (w) => w != 'z' && w != 'f',
             ) ||
             task['alarmId'] is! int ||
-            !ids.contains(task['alarmId']) ||
-            !referenced.add(task['alarmId'] as int)) {
+            (task['alarmId'] != -1 &&
+                (!ids.contains(task['alarmId']) ||
+                    !referenced.add(task['alarmId'] as int)))) {
           invalid('plan task or alarm reference');
         }
       }

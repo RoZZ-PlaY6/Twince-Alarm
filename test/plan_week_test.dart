@@ -11,6 +11,9 @@ class _MemoryAlarms implements PlanAlarmGateway {
   final saved = <int, AlarmItem>{};
 
   @override
+  Future<List<AlarmItem>> getAlarms() async => saved.values.toList();
+
+  @override
   Future<void> delete(int id) async {
     saved.remove(id);
   }
@@ -36,65 +39,74 @@ void main() {
     });
 
     test('currentWeekCaption pairs Even with Z/زوج and Odd with F/فرد', () {
-      final even = WeekCycle(anchorSaturday: DateTime(2026, 10, 24), even: true);
+      final even = WeekCycle(
+        anchorSaturday: DateTime(2026, 10, 24),
+        even: true,
+      );
       expect(
         currentWeekCaption(even, DateTime(2026, 10, 26)),
         'Current week: Even (Z)',
       );
-      final odd = WeekCycle(anchorSaturday: DateTime(2026, 10, 24), even: false);
+      final odd = WeekCycle(
+        anchorSaturday: DateTime(2026, 10, 24),
+        even: false,
+      );
       expect(
         currentWeekCaption(odd, DateTime(2026, 10, 26)),
         'Current week: Odd (F)',
       );
     });
 
-    test('ImportedTask pairs PlanWeek.z with Z/Even and PlanWeek.f with F/Odd', () {
-      final z = ImportedTask(
-        sourceTaskId: 't1',
-        title: 'Task',
-        description: '',
-        hour: 8,
-        minute: 0,
-        repeatDays: const [1],
-        enabled: true,
-        weekAssignments: const [PlanWeek.z],
-        alarmId: 1,
-      );
-      expect(z.weekTags, ['Z']);
-      expect(z.weekText, 'Even (Z)');
+    test(
+      'ImportedTask pairs PlanWeek.z with Z/Even and PlanWeek.f with F/Odd',
+      () {
+        final z = ImportedTask(
+          sourceTaskId: 't1',
+          title: 'Task',
+          description: '',
+          hour: 8,
+          minute: 0,
+          repeatDays: const [1],
+          enabled: true,
+          weekAssignments: const [PlanWeek.z],
+          alarmId: 1,
+        );
+        expect(z.weekTags, ['Z']);
+        expect(z.weekText, 'Even (Z)');
 
-      final f = ImportedTask(
-        sourceTaskId: 't2',
-        title: 'Task',
-        description: '',
-        hour: 9,
-        minute: 0,
-        repeatDays: const [2],
-        enabled: true,
-        weekAssignments: const [PlanWeek.f],
-        alarmId: 2,
-      );
-      expect(f.weekTags, ['F']);
-      expect(f.weekText, 'Odd (F)');
+        final f = ImportedTask(
+          sourceTaskId: 't2',
+          title: 'Task',
+          description: '',
+          hour: 9,
+          minute: 0,
+          repeatDays: const [2],
+          enabled: true,
+          weekAssignments: const [PlanWeek.f],
+          alarmId: 2,
+        );
+        expect(f.weekTags, ['F']);
+        expect(f.weekText, 'Odd (F)');
 
-      final both = ImportedTask(
-        sourceTaskId: 't3',
-        title: 'Task',
-        description: '',
-        hour: 10,
-        minute: 0,
-        repeatDays: const [3],
-        enabled: true,
-        weekAssignments: const [PlanWeek.z, PlanWeek.f],
-        alarmId: 3,
-      );
-      expect(both.weekTags, ['both']);
-      expect(both.weekText, 'Even (Z) + Odd (F)');
+        final both = ImportedTask(
+          sourceTaskId: 't3',
+          title: 'Task',
+          description: '',
+          hour: 10,
+          minute: 0,
+          repeatDays: const [3],
+          enabled: true,
+          weekAssignments: const [PlanWeek.z, PlanWeek.f],
+          alarmId: 3,
+        );
+        expect(both.weekTags, ['both']);
+        expect(both.weekText, 'Even (Z) + Odd (F)');
 
-      // JSON round trip keeps the pairing.
-      expect(ImportedTask.fromJson(z.toJson()).weekTags, ['Z']);
-      expect(ImportedTask.fromJson(f.toJson()).weekTags, ['F']);
-    });
+        // JSON round trip keeps the pairing.
+        expect(ImportedTask.fromJson(z.toJson()).weekTags, ['Z']);
+        expect(ImportedTask.fromJson(f.toJson()).weekTags, ['F']);
+      },
+    );
 
     test('recurrenceOf maps Z/even to Even and F/odd to Odd', () {
       expect(recurrenceOf(const ['Z']), PlanRecurrence.even);
@@ -132,7 +144,10 @@ void main() {
     });
 
     test('each later Saturday flips the parity', () {
-      expect(isEvenWeek(cycle, DateTime(2026, 10, 31)), isFalse); // next Saturday
+      expect(
+        isEvenWeek(cycle, DateTime(2026, 10, 31)),
+        isFalse,
+      ); // next Saturday
       expect(isEvenWeek(cycle, DateTime(2026, 11, 2)), isFalse); // Monday
       expect(isEvenWeek(cycle, DateTime(2026, 11, 7)), isTrue); // flips back
       expect(isEvenWeek(cycle, DateTime(2026, 11, 8)), isTrue);
@@ -183,19 +198,22 @@ void main() {
       expect(isEvenWeek(cycle, z!), isTrue);
     });
 
-    test('F-plan Tuesday alarm skips even weeks and fires in an odd (F) week', () {
-      final f = nextLocalAlarm(
-        from: DateTime(2026, 10, 24, 6),
-        hour: 14,
-        minute: 0,
-        repeatDays: const [DateTime.tuesday],
-        weekTags: const ['F'],
-        cycle: cycle,
-      );
-      // 2026-10-27 is a Tuesday inside the even (Z) week -> skipped.
-      expect(f, DateTime(2026, 11, 3, 14, 0));
-      expect(isEvenWeek(cycle, f!), isFalse);
-    });
+    test(
+      'F-plan Tuesday alarm skips even weeks and fires in an odd (F) week',
+      () {
+        final f = nextLocalAlarm(
+          from: DateTime(2026, 10, 24, 6),
+          hour: 14,
+          minute: 0,
+          repeatDays: const [DateTime.tuesday],
+          weekTags: const ['F'],
+          cycle: cycle,
+        );
+        // 2026-10-27 is a Tuesday inside the even (Z) week -> skipped.
+        expect(f, DateTime(2026, 11, 3, 14, 0));
+        expect(isEvenWeek(cycle, f!), isFalse);
+      },
+    );
 
     test('parity is evaluated at the actual firing date across Saturday', () {
       final fridayNight = DateTime(2026, 10, 30, 20); // still even week
@@ -224,87 +242,128 @@ void main() {
       expect(isEvenWeek(cycle, f!), isFalse);
     });
 
-    test('Z plan never fires in an F week and F plan never fires in a Z week', () {
-      final from = DateTime(2026, 10, 31, 8); // odd (F) week, after Saturday flip
-      final z = nextLocalAlarm(
-        from: from,
-        hour: 7,
-        minute: 0,
-        repeatDays: const [DateTime.monday],
-        weekTags: const ['Z'],
-        cycle: cycle,
-      )!;
-      expect(z, DateTime(2026, 11, 9, 7, 0));
-      expect(isEvenWeek(cycle, z), isTrue);
+    test(
+      'Z plan never fires in an F week and F plan never fires in a Z week',
+      () {
+        final from = DateTime(
+          2026,
+          10,
+          31,
+          8,
+        ); // odd (F) week, after Saturday flip
+        final z = nextLocalAlarm(
+          from: from,
+          hour: 7,
+          minute: 0,
+          repeatDays: const [DateTime.monday],
+          weekTags: const ['Z'],
+          cycle: cycle,
+        )!;
+        expect(z, DateTime(2026, 11, 9, 7, 0));
+        expect(isEvenWeek(cycle, z), isTrue);
 
-      final f = nextLocalAlarm(
-        from: from,
-        hour: 14,
-        minute: 0,
-        repeatDays: const [DateTime.tuesday],
-        weekTags: const ['F'],
-        cycle: cycle,
-      )!;
-      expect(f, DateTime(2026, 11, 3, 14, 0));
-      expect(isEvenWeek(cycle, f), isFalse);
-    });
+        final f = nextLocalAlarm(
+          from: from,
+          hour: 14,
+          minute: 0,
+          repeatDays: const [DateTime.tuesday],
+          weekTags: const ['F'],
+          cycle: cycle,
+        )!;
+        expect(f, DateTime(2026, 11, 3, 14, 0));
+        expect(isEvenWeek(cycle, f), isFalse);
+      },
+    );
   });
 
   group('setCurrentWeek persists Z = Even / F = Odd across reloads', () {
-    test('choosing even (Z) makes Z-tagged plans eligible and survives reload', () async {
-      final storage = MemoryPlanStorage();
-      final repo = PlanRepository(storage: storage, alarms: _MemoryAlarms());
-      await repo.setCurrentWeek(even: true, now: DateTime(2026, 10, 26, 15));
-      expect(repo.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
-      expect(repo.weekCycle!.even, isTrue);
-      expect(repo.isEvenWeekOn(DateTime(2026, 10, 26)), isTrue);
-      expect(repo.isEvenWeekOn(DateTime(2026, 10, 31)), isFalse);
+    test(
+      'choosing even (Z) makes Z-tagged plans eligible and survives reload',
+      () async {
+        final storage = MemoryPlanStorage();
+        final repo = PlanRepository(storage: storage, alarms: _MemoryAlarms());
+        await repo.setCurrentWeek(even: true, now: DateTime(2026, 10, 26, 15));
+        expect(repo.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
+        expect(repo.weekCycle!.even, isTrue);
+        expect(repo.isEvenWeekOn(DateTime(2026, 10, 26)), isTrue);
+        expect(repo.isEvenWeekOn(DateTime(2026, 10, 31)), isFalse);
 
-      expect(
-        recurrenceEligible(PlanRecurrence.even, repo.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isTrue,
-      );
-      expect(
-        recurrenceEligible(PlanRecurrence.odd, repo.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isFalse,
-      );
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.even,
+            repo.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isTrue,
+        );
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.odd,
+            repo.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isFalse,
+        );
 
-      final reloaded = PlanRepository(storage: storage, alarms: _MemoryAlarms());
-      await reloaded.load();
-      expect(reloaded.weekConfigured, isTrue);
-      expect(reloaded.weekCycle!.even, isTrue);
-      expect(reloaded.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
-      expect(
-        recurrenceEligible(PlanRecurrence.even, reloaded.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isTrue,
-      );
-    });
+        final reloaded = PlanRepository(
+          storage: storage,
+          alarms: _MemoryAlarms(),
+        );
+        await reloaded.load();
+        expect(reloaded.weekConfigured, isTrue);
+        expect(reloaded.weekCycle!.even, isTrue);
+        expect(reloaded.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.even,
+            reloaded.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isTrue,
+        );
+      },
+    );
 
-    test('choosing odd (F) makes F-tagged plans eligible and survives reload', () async {
-      final storage = MemoryPlanStorage();
-      final repo = PlanRepository(storage: storage, alarms: _MemoryAlarms());
-      await repo.setCurrentWeek(even: false, now: DateTime(2026, 10, 28, 9));
-      expect(repo.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
-      expect(repo.weekCycle!.even, isFalse);
-      expect(repo.isEvenWeekOn(DateTime(2026, 10, 26)), isFalse); // anchor week is odd
+    test(
+      'choosing odd (F) makes F-tagged plans eligible and survives reload',
+      () async {
+        final storage = MemoryPlanStorage();
+        final repo = PlanRepository(storage: storage, alarms: _MemoryAlarms());
+        await repo.setCurrentWeek(even: false, now: DateTime(2026, 10, 28, 9));
+        expect(repo.weekCycle!.anchorSaturday, DateTime(2026, 10, 24));
+        expect(repo.weekCycle!.even, isFalse);
+        expect(
+          repo.isEvenWeekOn(DateTime(2026, 10, 26)),
+          isFalse,
+        ); // anchor week is odd
 
-      expect(
-        recurrenceEligible(PlanRecurrence.odd, repo.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isTrue,
-      );
-      expect(
-        recurrenceEligible(PlanRecurrence.even, repo.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isFalse,
-      );
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.odd,
+            repo.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isTrue,
+        );
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.even,
+            repo.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isFalse,
+        );
 
-      final reloaded = PlanRepository(storage: storage, alarms: _MemoryAlarms());
-      await reloaded.load();
-      expect(reloaded.weekCycle!.even, isFalse);
-      expect(
-        recurrenceEligible(PlanRecurrence.odd, reloaded.isEvenWeekOn(DateTime(2026, 10, 26))),
-        isTrue,
-      );
-    });
+        final reloaded = PlanRepository(
+          storage: storage,
+          alarms: _MemoryAlarms(),
+        );
+        await reloaded.load();
+        expect(reloaded.weekCycle!.even, isFalse);
+        expect(
+          recurrenceEligible(
+            PlanRecurrence.odd,
+            reloaded.isEvenWeekOn(DateTime(2026, 10, 26)),
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('Migration: older data saved F as Even / Z as Odd is corrected to Z = Even, F = Odd', () {
@@ -351,7 +410,9 @@ void main() {
     }
 
     test('weekParityMapping 1 swaps legacy tags to the current rule', () {
-      final doc = decodePlanLibraryDocument(jsonEncode(legacyPlan(weekParityMapping: 1)));
+      final doc = decodePlanLibraryDocument(
+        jsonEncode(legacyPlan(weekParityMapping: 1)),
+      );
       expect(doc.legacyMapping, isTrue);
       final tasks = doc.plans.single.tasks;
       expect(tasks[0].weekTags, ['Z']); // legacy Even(F) -> Even (Z)
@@ -425,11 +486,13 @@ void main() {
 
   group('Import parser preserves Z = Even / F = Odd', () {
     test('evenLabel Z / oddLabel F maps to PlanWeek.z / PlanWeek.f', () {
-      final plan = parseTwincePlan('{"format":"twince-plan","version":1,"source":"twince",'
-          '"plan":{"id":"p","title":"T","weekMode":"even_odd",'
-          '"weekReference":{"evenLabel":"Z","oddLabel":"F"},'
-          '"tasks":[{"id":"a","title":"A","endTime":"08:00","days":["mon"],'
-          '"weekType":"even","weekLabel":"Z","enabled":true}]}}');
+      final plan = parseTwincePlan(
+        '{"format":"twince-plan","version":1,"source":"twince",'
+        '"plan":{"id":"p","title":"T","weekMode":"even_odd",'
+        '"weekReference":{"evenLabel":"Z","oddLabel":"F"},'
+        '"tasks":[{"id":"a","title":"A","endTime":"08:00","days":["mon"],'
+        '"weekType":"even","weekLabel":"Z","enabled":true}]}}',
+      );
       final task = plan.tasks.single;
       expect(task.weekAssignments, [PlanWeek.z]);
       expect(task.weekTags, ['Z']);
@@ -437,11 +500,13 @@ void main() {
     });
 
     test('legacy import (evenLabel F / oddLabel Z) is converted to the current rule', () {
-      final plan = parseTwincePlan('{"format":"twince-plan","version":1,"source":"twince",'
-          '"plan":{"id":"p","title":"T","weekMode":"even_odd",'
-          '"weekReference":{"evenLabel":"F","oddLabel":"Z"},'
-          '"tasks":[{"id":"a","title":"A","endTime":"08:00","days":["mon"],'
-          '"weekType":"even","weekLabel":"F","enabled":true}]}}');
+      final plan = parseTwincePlan(
+        '{"format":"twince-plan","version":1,"source":"twince",'
+        '"plan":{"id":"p","title":"T","weekMode":"even_odd",'
+        '"weekReference":{"evenLabel":"F","oddLabel":"Z"},'
+        '"tasks":[{"id":"a","title":"A","endTime":"08:00","days":["mon"],'
+        '"weekType":"even","weekLabel":"F","enabled":true}]}}',
+      );
       expect(plan.tasks.single.weekAssignments, [PlanWeek.z]);
       expect(plan.tasks.single.weekTags, ['Z']);
       expect(plan.tasks.single.weekText, 'Even (Z)');

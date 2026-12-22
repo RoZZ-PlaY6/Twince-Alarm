@@ -49,6 +49,10 @@ class AlarmRingService : Service() {
                 return START_NOT_STICKY
             }
             if (RingRequest.fromIntent(intent).token != request.token) return START_NOT_STICKY
+            if (action == ACTION_SILENCE) {
+                player.silenceTone()
+                return START_NOT_STICKY
+            }
             val minutes = intent?.getIntExtra(AlarmContract.EXTRA_SNOOZE_MINUTES, 0) ?: 0
             complete(actionToEvent(action), request, minutes)
             return START_NOT_STICKY
@@ -249,6 +253,7 @@ class AlarmRingService : Service() {
         const val ACTION_START = "com.twince.alarm.action.START_RING"
         const val ACTION_DISMISS = "com.twince.alarm.action.DISMISS"
         const val ACTION_SNOOZE = "com.twince.alarm.action.SNOOZE"
+        const val ACTION_SILENCE = "com.twince.alarm.action.SILENCE"
         const val ACTION_RESTART = "com.twince.alarm.action.RESTART"
 
         fun start(context: Context, request: RingRequest) {

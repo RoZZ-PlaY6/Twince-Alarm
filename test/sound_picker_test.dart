@@ -17,6 +17,7 @@ void main() {
 
   late String? remembered;
   late List<String> favorites;
+  late Map<Object?, Object?>? savedAlarm;
 
   setUp(() {
     previews = [];
@@ -24,6 +25,7 @@ void main() {
     methods = [];
     remembered = null;
     favorites = [];
+    savedAlarm = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
           methods.add(call.method);
@@ -54,6 +56,9 @@ void main() {
               final args = Map<Object?, Object?>.from(call.arguments as Map);
               previews.add(args['uri'] as String? ?? '');
               return true;
+            case 'upsertAlarm':
+              savedAlarm = Map<Object?, Object?>.from(call.arguments as Map);
+              return savedAlarm;
             case 'stopPreview':
               stops += 1;
               return true;
@@ -156,6 +161,36 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'successive selections keep row order and save the tapped sound',
+    (tester) async {
+      await openPicker(tester);
+      final initialOrder = _soundOrder(tester);
+      expect(initialOrder, ['Default alarm', 'Beep', 'Chime', 'Bell']);
+
+      await tester.tap(find.text('Beep'));
+      await tester.pump();
+      expect(_soundOrder(tester), initialOrder);
+      expect(_checkedTitle(tester), 'Beep');
+
+      await tester.tap(find.text('Chime'));
+      await tester.pump();
+      expect(_soundOrder(tester), initialOrder);
+      expect(_checkedTitle(tester), 'Chime');
+      expect(previews, ['content://beep', 'content://chime']);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Chime'), findsOneWidget);
+      await tester.ensureVisible(find.text('Save alarm'));
+      await tester.tap(find.text('Save alarm'));
+      await tester.pump();
+      expect(savedAlarm?['soundUri'], 'content://chime');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 
   testWidgets('a new alarm starts with the last selected sound', (
     tester,

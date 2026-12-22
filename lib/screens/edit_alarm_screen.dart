@@ -31,6 +31,7 @@ class _EditAlarmScreenState extends State<EditAlarmScreen> {
   bool _saving = false;
   bool _wheelsReady = false;
   bool _use24 = true;
+  bool _soundChosen = false;
 
   @override
   void initState() {
@@ -41,7 +42,7 @@ class _EditAlarmScreenState extends State<EditAlarmScreen> {
     _minute = alarm?.minute ?? now.minute;
     _vibrate = alarm?.vibrate ?? true;
     _soundUri = alarm?.soundUri ?? '';
-    _soundName = 'Default alarm';
+    _soundName = _soundUri.isEmpty ? 'Default alarm' : 'Custom tone';
     _days = [...?alarm?.repeatDays];
     _label = TextEditingController(text: alarm?.label ?? '');
     _subtitle = TextEditingController(
@@ -75,10 +76,12 @@ class _EditAlarmScreenState extends State<EditAlarmScreen> {
       if (!mounted) return;
       setState(() {
         _sounds = sounds;
-        _soundUri = uri;
-        _soundName = match.isEmpty
-            ? (uri.isEmpty ? 'Default alarm' : 'Custom tone')
-            : match.first.name;
+        if (!_soundChosen) {
+          _soundUri = uri;
+          _soundName = match.isEmpty
+              ? (uri.isEmpty ? 'Default alarm' : 'Custom tone')
+              : match.first.name;
+        }
       });
     } on PlatformException {
       // The default tone stays selected.
@@ -110,6 +113,7 @@ class _EditAlarmScreenState extends State<EditAlarmScreen> {
       selectedUri: _soundUri,
       onSelected: (sound) {
         setState(() {
+          _soundChosen = true;
           _soundUri = sound.uri;
           _soundName = sound.name;
         });

@@ -15,6 +15,9 @@ class _MemoryAlarms implements PlanAlarmGateway {
   final upserts = <int>[];
 
   @override
+  Future<List<AlarmItem>> getAlarms() async => saved.values.toList();
+
+  @override
   Future<void> delete(int id) async {
     saved.remove(id);
   }

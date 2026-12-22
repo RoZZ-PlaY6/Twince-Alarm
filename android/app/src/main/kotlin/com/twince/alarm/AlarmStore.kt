@@ -72,10 +72,10 @@ object AlarmStore {
         )
         val index = current.indexOfFirst { it.id == saved.id }
         if (index >= 0) current[index] = saved else current.add(saved)
-        store.edit()
+        check(store.edit()
             .putString(KEY_ALARMS, writeAlarms(current))
             .putInt(KEY_NEXT_ID, nextId)
-            .commit()
+            .commit()) { "Could not save the alarm to storage" }
         saved
     }
 
@@ -83,10 +83,10 @@ object AlarmStore {
         val store = prefs(context)
         val current = readAlarms(store).filterNot { it.id == id }
         val snoozes = readSnoozes(store).filterNot { it.alarmId == id }
-        store.edit()
+        check(store.edit()
             .putString(KEY_ALARMS, writeAlarms(current))
             .putString(KEY_SNOOZES, writeSnoozes(snoozes))
-            .commit()
+            .commit()) { "Could not delete the alarm from storage" }
     }
 
     fun setEnabled(context: Context, id: Int, enabled: Boolean): TwinceAlarm? {
@@ -270,7 +270,7 @@ object AlarmStore {
     }
 
     fun savePlanLibrary(context: Context, json: String) = synchronized(lock) {
-        prefs(context).edit().putString(KEY_PLAN_LIBRARY, json).commit()
+        check(prefs(context).edit().putString(KEY_PLAN_LIBRARY, json).commit()) { "Could not save the plan library" }
     }
 
     fun loadLastAlarmSound(context: Context): String = synchronized(lock) {
