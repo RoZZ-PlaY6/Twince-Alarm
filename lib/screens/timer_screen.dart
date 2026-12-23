@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:twince_alarm/models/alarm_item.dart';
@@ -13,19 +14,42 @@ import 'package:twince_alarm/widgets/sound_picker.dart';
 class TimerScreen extends StatefulWidget {
   const TimerScreen({super.key});
 
+  @visibleForTesting
+  static bool? nativeTimerForTesting;
+
   @override
   State<TimerScreen> createState() => _TimerScreenState();
 }
 
-class _TimerScreenState extends State<TimerScreen> {
+class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   final _bridge = AlarmBridge.instance;
   final _session = TimerSession();
+  static const _timerChannel = MethodChannel('com.twince.alarm/alarms');
+  bool get _nativeTimer =>
+      TimerScreen.nativeTimerForTesting ??
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+  bool _busy = false;
+  Completer<void>? _pendingSync;
+  bool _starting = false;
   List<AlarmSound> _sounds = const [AlarmSound(name: 'Default alarm', uri: '')];
   Timer? _ticker;
   bool _ringing = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (_nativeTimer) _syncTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_nativeTimer && state == AppLifecycleState.resumed) _syncTimer();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     super.dispose();
   }
@@ -36,12 +60,76 @@ class _TimerScreenState extends State<TimerScreen> {
   }
 
   void _onTick() {
+    if (_nativeTimer) {
+      _syncTimer();
+      return;
+    }
     final finished = _session.tick();
     if (!mounted) return;
     setState(() {});
     if (finished) {
       _ticker?.cancel();
       _openCompletion();
+    }
+  }
+
+  Future<void> _syncTimer([
+    String method = 'getTimer',
+    Map<String, Object>? arguments,
+  ]) async {
+    while (_busy) {
+      if (method == 'getTimer') return;
+      await _pendingSync!.future;
+      if (!mounted) return;
+    }
+    _busy = true;
+    _pendingSync = Completer<void>();
+    try {
+      final raw = await _timerChannel.invokeMapMethod<String, dynamic>(
+        method,
+        arguments,
+      );
+      if (!mounted || raw == null) return;
+      final status = raw['status'] as String? ?? 'idle';
+      final selected = (raw['selectedMs'] as num?)?.toInt() ?? 0;
+      final remaining = (raw['remainingMs'] as num?)?.toInt() ?? 0;
+      setState(() {
+        if (selected > 0) _session.selected = Duration(milliseconds: selected);
+        _session.remaining = Duration(seconds: (remaining / 1000).ceil());
+        _session.running = status == 'running' || status == 'paused';
+        _session.paused = status == 'paused';
+        _session.finished = status == 'finished';
+        if (selected > 0) {
+          _session.selectSound(
+            name: raw['soundName'] as String? ?? 'Default alarm',
+            uri: raw['soundUri'] as String? ?? '',
+          );
+        }
+      });
+      if (status == 'running') {
+        if (_ticker == null || !_ticker!.isActive) _armTicker();
+      } else {
+        _ticker?.cancel();
+      }
+      if (raw['soundEnabled'] == false && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Timer sound is disabled in Android notification settings. Enable sound for this timer channel.',
+            ),
+          ),
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message ?? 'Unable to update timer.')),
+        );
+      }
+    } finally {
+      _busy = false;
+      _pendingSync?.complete();
+      _pendingSync = null;
     }
   }
 
@@ -113,23 +201,99 @@ class _TimerScreenState extends State<TimerScreen> {
     );
   }
 
-  void _start() {
+  Future<void> _start() async {
+    if (_nativeTimer) {
+      if (!_session.canStart || _starting) return;
+      _starting = true;
+      try {
+        final permissions = await _bridge.permissions();
+        if (!mounted) return;
+        if (!permissions.exactAlarm) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Allow exact alarms in Android settings to start the timer.',
+              ),
+              action: SnackBarAction(
+                label: 'Settings',
+                onPressed: _bridge.openExactAlarmSettings,
+              ),
+            ),
+          );
+          return;
+        }
+        if (!permissions.notifications) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Enable Twince Alarm notifications in Android settings for timer alerts.',
+              ),
+            ),
+          );
+        }
+        await _syncTimer('startTimer', {
+          'durationMs': _session.selected.inMilliseconds,
+          'soundUri': _session.soundUri,
+          'soundName': _session.soundName,
+        });
+      } on PlatformException catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(error.message ?? 'Unable to start timer.')),
+          );
+        }
+      } finally {
+        _starting = false;
+      }
+      return;
+    }
     if (!_session.start()) return;
     setState(() {});
     _armTicker();
   }
 
   void _pause() {
+    if (_nativeTimer) {
+      _syncTimer('pauseTimer');
+      return;
+    }
     setState(_session.pause);
     _ticker?.cancel();
   }
 
-  void _resume() {
+  Future<void> _resume() async {
+    if (_nativeTimer) {
+      try {
+        final permissions = await _bridge.permissions();
+        if (!mounted) return;
+        if (!permissions.notifications) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Enable Twince Alarm notifications in Android settings for timer alerts.',
+              ),
+            ),
+          );
+        }
+        await _syncTimer('resumeTimer');
+      } on PlatformException catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(error.message ?? 'Unable to resume timer.')),
+          );
+        }
+      }
+      return;
+    }
     setState(_session.resume);
     if (_session.running) _armTicker();
   }
 
   void _reset() {
+    if (_nativeTimer) {
+      _syncTimer('resetTimer');
+      return;
+    }
     _ticker?.cancel();
     setState(_session.reset);
   }

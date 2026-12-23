@@ -742,7 +742,17 @@ class _PlanAlarmCard extends StatelessWidget {
                     ),
                     TextButton(
                       onPressed: onEdit,
-                      child: const Text('Edit all'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.edit_outlined, size: 16),
+                          SizedBox(width: 4),
+                          Text('Edit all'),
+                        ],
+                      ),
                     ),
                     PopupMenuButton<String>(
                       tooltip: 'Plan options',

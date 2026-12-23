@@ -12,10 +12,13 @@ import 'package:twince_alarm/services/plan_repository.dart';
 void main() {
   final bridge = AlarmBridge.instance;
 
-  Future<void> setup(WidgetTester tester) async {
+  Future<void> setup(
+    WidgetTester tester, {
+    Size size = const Size(900, 1800),
+  }) async {
     bridge.useMemorySession();
     addTearDown(bridge.clearMemorySession);
-    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -68,6 +71,45 @@ void main() {
 
   Finder withinPlan(String id, Finder child) =>
       find.descendant(of: find.byKey(ValueKey('plan-$id')), matching: child);
+
+  testWidgets('edit icon and label share a button on a narrow screen', (
+    tester,
+  ) async {
+    await setup(tester, size: const Size(320, 900));
+    final header = find.byKey(const ValueKey('plan-header-a'));
+    final icon = withinPlan('a', find.byIcon(Icons.edit_outlined));
+    final label = withinPlan('a', find.text('Edit all'));
+    final menu = withinPlan('a', find.byTooltip('Plan options'));
+    final chevron = withinPlan('a', find.byIcon(Icons.expand_more));
+    final button = find
+        .ancestor(of: label, matching: find.byType(TextButton))
+        .first;
+    expect(find.descendant(of: button, matching: icon), findsOneWidget);
+    expect(tester.getRect(icon).right, lessThan(tester.getRect(label).left));
+    expect(tester.getCenter(icon).dy, closeTo(tester.getCenter(label).dy, 1));
+    expect(
+      tester.getRect(button).right,
+      lessThanOrEqualTo(tester.getRect(menu).left),
+    );
+    expect(
+      tester.getRect(menu).right,
+      lessThanOrEqualTo(tester.getRect(chevron).left),
+    );
+    expect(
+      tester.getRect(chevron).right,
+      lessThanOrEqualTo(tester.getRect(header).right),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.tap(icon);
+      tester.view.physicalSize = const Size(900, 1800);
+    await tester.pumpAndSettle();
+    expect(find.text('Edit all · Same title'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(withinPlan('a', find.byIcon(Icons.expand_more)), findsOneWidget);
+    expect(find.byKey(const ValueKey('alarm-1')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'bulk sound change preserves other fields and cancel saves nothing',

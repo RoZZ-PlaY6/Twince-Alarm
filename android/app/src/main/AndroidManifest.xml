@@ -81,6 +81,8 @@
             android:name=".AlarmFireReceiver"
             android:exported="false" />
 
+        <receiver android:name=".TimerExpiryReceiver" android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

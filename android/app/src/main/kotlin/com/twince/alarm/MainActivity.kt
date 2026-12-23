@@ -117,6 +117,11 @@ class MainActivity : FlutterActivity() {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "getTimer" -> result.success(TimerScheduler.state(this))
+            "startTimer" -> result.success(TimerScheduler.start(this, call.argument<Number>("durationMs")?.toLong() ?: 0L, call.argument<String>("soundUri").orEmpty(), call.argument<String>("soundName") ?: "Default alarm"))
+            "pauseTimer" -> result.success(TimerScheduler.pause(this))
+            "resumeTimer" -> result.success(TimerScheduler.resume(this))
+            "resetTimer" -> result.success(TimerScheduler.reset(this))
             "getAlarms" -> result.success(AlarmStore.getAlarms(this).map { AlarmStore.toMap(this, it) })
             "upsertAlarm" -> {
                 val args = call.arguments as? Map<*, *>

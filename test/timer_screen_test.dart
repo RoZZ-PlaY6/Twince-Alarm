@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:twince_alarm/main.dart';
+import 'package:twince_alarm/screens/timer_screen.dart';
 
 const _channel = MethodChannel('com.twince.alarm/alarms');
 
@@ -13,6 +14,7 @@ void main() {
   late int stops;
 
   setUp(() {
+    TimerScreen.nativeTimerForTesting = false;
     previews = [];
     stops = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -37,6 +39,7 @@ void main() {
   });
 
   tearDown(() {
+    TimerScreen.nativeTimerForTesting = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, null);
   });
