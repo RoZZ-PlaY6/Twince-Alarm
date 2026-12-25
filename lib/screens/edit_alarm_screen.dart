@@ -111,6 +111,7 @@ class _EditAlarmScreenState extends State<EditAlarmScreen> {
       context: context,
       sounds: _sounds,
       selectedUri: _soundUri,
+      onImported: (sound) => setState(() => _sounds = [..._sounds, sound]),
       onSelected: (sound) {
         setState(() {
           _soundChosen = true;

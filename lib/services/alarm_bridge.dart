@@ -104,6 +104,17 @@ class AlarmBridge {
     return _maps(raw).map(AlarmSound.fromMap).toList();
   }
 
+  Future<AlarmSound?> importAlarmSound() async {
+    if (_memory != null) {
+      throw PlatformException(
+        code: 'unsupported',
+        message: 'Sound import is available on Android.',
+      );
+    }
+    final raw = await _methods.invokeMethod<dynamic>('importAlarmSound');
+    return raw == null ? null : AlarmSound.fromMap(_map(raw));
+  }
+
   Future<void> previewSound(String uri, {bool loop = false}) {
     if (_memory != null) return Future<void>.value();
     return _methods.invokeMethod<dynamic>('previewSound', {

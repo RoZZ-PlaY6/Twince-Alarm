@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPermission: MethodChannel.Result? = null
     private var clockIntentConsumed = false
     private var pendingBackupResult: MethodChannel.Result? = null
+    private var pendingSoundImport: MethodChannel.Result? = null
     private var pendingBackupContent: String? = null
     private var selectedBackupUri: Uri? = null
     private var selectedBackupFlags = 0
@@ -165,6 +166,18 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("sound_list", error.message, null) }
                     }
                 }
+            }
+            "importAlarmSound" -> {
+                if (pendingSoundImport != null) { result.error("busy", "A sound picker is already open.", null); return }
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                pendingSoundImport = result
+                try { @Suppress("DEPRECATION") startActivityForResult(picker, 7203) }
+                catch (error: Exception) { pendingSoundImport = null; throw error }
             }
             "previewSound" -> {
                 AlarmSounds.preview(
@@ -306,6 +319,22 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Android document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7203) {
+            val result = pendingSoundImport ?: return
+            pendingSoundImport = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
+            io.execute {
+                try {
+                    val sound = ImportedAlarmSounds.importSound(this, uri)
+                    runOnUiThread { result.success(sound) }
+                } catch (error: Exception) {
+                    Log.e(AlarmContract.TAG, "Sound import failed", error)
+                    runOnUiThread { result.error("sound_import", "Could not import this audio file. It may be unsupported, unreadable, or damaged.", null) }
+                }
+            }
+            return
+        }
         if (requestCode != 7201 && requestCode != 7202) return
         val result = pendingBackupResult ?: return
         val content = pendingBackupContent

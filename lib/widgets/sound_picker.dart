@@ -37,6 +37,8 @@ class SoundPicker {
     required List<AlarmSound> sounds,
     required String selectedUri,
     required ValueChanged<AlarmSound> onSelected,
+    ValueChanged<AlarmSound>? onImported,
+    bool allowImport = true,
     String title = 'Alarm sound',
   }) async {
     await showModalBottomSheet<void>(
@@ -51,6 +53,8 @@ class SoundPicker {
           selectedUri: selectedUri,
           title: title,
           onSelected: onSelected,
+          onImported: onImported,
+          allowImport: allowImport,
         );
       },
     );
@@ -64,12 +68,16 @@ class _SoundPickerSheet extends StatefulWidget {
     required this.selectedUri,
     required this.title,
     required this.onSelected,
+    required this.onImported,
+    required this.allowImport,
   });
 
   final List<AlarmSound> sounds;
   final String selectedUri;
   final String title;
   final ValueChanged<AlarmSound> onSelected;
+  final ValueChanged<AlarmSound>? onImported;
+  final bool allowImport;
 
   @override
   State<_SoundPickerSheet> createState() => _SoundPickerSheetState();
@@ -79,10 +87,12 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
   final _bridge = AlarmBridge.instance;
   final _preferences = createLastAlarmSoundStore();
   late String _selectedUri = widget.selectedUri;
+  late List<AlarmSound> _sounds = List.of(widget.sounds);
   List<String> _favoriteUris = const [];
   String _pinnedUri = '';
   bool _preferencesReady = false;
   int _previewToken = 0;
+  bool _importing = false;
 
   @override
   void initState() {
@@ -140,9 +150,29 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
     }
   }
 
+  Future<void> _importSound() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final sound = await _bridge.importAlarmSound();
+      if (!mounted || sound == null) return;
+      setState(() => _sounds = [..._sounds, sound]);
+      widget.onImported?.call(sound);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message ?? 'Could not import this sound.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
   List<AlarmSound> get _visibleSounds {
     return arrangeAlarmSounds(
-      widget.sounds,
+      _sounds,
       favoriteUris: _favoriteUris.toSet(),
       pinnedUri: _pinnedUri,
     );
@@ -169,6 +199,12 @@ class _SoundPickerSheetState extends State<_SoundPickerSheet> {
                   ),
                 ),
               ),
+              if (widget.allowImport)
+                TextButton.icon(
+                  onPressed: _importing ? null : _importSound,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add alarm'),
+                ),
             ],
           ),
           Expanded(

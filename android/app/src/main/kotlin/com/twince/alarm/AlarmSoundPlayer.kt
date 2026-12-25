@@ -67,7 +67,7 @@ class AlarmSoundPlayer(context: Context) {
             true
         }
         try {
-            media.setDataSource(appContext, uri)
+            ImportedAlarmSounds.setDataSource(appContext, media, uri)
             media.isLooping = true
             media.setOnPreparedListener {
                 if (player !== media) return@setOnPreparedListener

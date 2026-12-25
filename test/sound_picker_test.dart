@@ -18,6 +18,8 @@ void main() {
   late String? remembered;
   late List<String> favorites;
   late Map<Object?, Object?>? savedAlarm;
+  late List<Map<String, String>> importedSounds;
+  late String importResult;
 
   setUp(() {
     previews = [];
@@ -26,6 +28,8 @@ void main() {
     remembered = null;
     favorites = [];
     savedAlarm = null;
+    importedSounds = [];
+    importResult = 'cancel';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
           methods.add(call.method);
@@ -36,7 +40,22 @@ void main() {
                 {'name': 'Beep', 'uri': 'content://beep'},
                 {'name': 'Chime', 'uri': 'content://chime'},
                 {'name': 'Bell', 'uri': 'content://bell'},
+                ...importedSounds,
               ];
+            case 'importAlarmSound':
+              if (importResult == 'error') {
+                throw PlatformException(
+                  code: 'sound_import',
+                  message: 'Could not import this audio file.',
+                );
+              }
+              if (importResult == 'cancel') return null;
+              final sound = {
+                'name': 'My tone.mp3',
+                'uri': 'twince-alarm-sound://sound/test-id',
+              };
+              importedSounds.add(sound);
+              return sound;
             case 'loadLastAlarmSound':
               return remembered ?? '';
             case 'saveLastAlarmSound':
@@ -89,6 +108,55 @@ void main() {
     await tester.tap(find.text('Sound'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'imported sound is not selected until tapped and persists in the picker',
+    (tester) async {
+      importResult = 'success';
+      await openPicker(tester);
+      await tester.tap(find.text('Add alarm').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('My tone.mp3'));
+      expect(_checkedTitle(tester), 'Default alarm');
+      expect(savedAlarm, isNull);
+      expect(previews, isEmpty);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await openPicker(tester);
+      await tester.ensureVisible(find.text('My tone.mp3'));
+      await tester.tap(find.text('My tone.mp3'));
+      await tester.pump();
+      expect(_checkedTitle(tester), 'My tone.mp3');
+      expect(previews, ['twince-alarm-sound://sound/test-id']);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save alarm'));
+      await tester.tap(find.text('Save alarm'));
+      await tester.pump();
+      expect(savedAlarm?['soundUri'], 'twince-alarm-sound://sound/test-id');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('cancelled or failed import leaves selection unchanged', (
+    tester,
+  ) async {
+    await openPicker(tester);
+    await tester.tap(find.text('Beep'));
+    await tester.pump();
+    await tester.tap(find.text('Add alarm').last);
+    await tester.pumpAndSettle();
+    expect(_checkedTitle(tester), 'Beep');
+    importResult = 'error';
+    await tester.tap(find.text('Add alarm').last);
+    await tester.pump();
+    expect(find.text('Could not import this audio file.'), findsOneWidget);
+    expect(_checkedTitle(tester), 'Beep');
+    expect(savedAlarm, isNull);
+    expect(previews, ['content://beep']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('selecting a sound previews it and leaves the picker open', (
     tester,

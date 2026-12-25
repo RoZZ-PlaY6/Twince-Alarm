@@ -170,7 +170,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   Future<void> _pickSound() async {
     try {
       final loaded = await _bridge.listSounds();
-      if (loaded.isNotEmpty) _sounds = loaded;
+      if (loaded.isNotEmpty) {
+        _sounds = loaded
+            .where((sound) => !sound.uri.startsWith('twince-alarm-sound:'))
+            .toList();
+      }
     } on PlatformException {
       // Keep the sounds already available, including the default tone.
     }
@@ -180,6 +184,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       sounds: _sounds,
       selectedUri: _session.soundUri,
       title: 'Timer sound',
+      allowImport: false,
       onSelected: (sound) {
         setState(() {
           _session.selectSound(name: sound.name, uri: sound.uri);

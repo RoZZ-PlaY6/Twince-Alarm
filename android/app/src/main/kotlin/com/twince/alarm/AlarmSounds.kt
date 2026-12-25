@@ -30,6 +30,7 @@ object AlarmSounds {
         } finally {
             cursor.close()
         }
+        results.addAll(ImportedAlarmSounds.list(context))
         return results
     }
 
@@ -49,7 +50,7 @@ object AlarmSounds {
                 .build(),
         )
         try {
-            media.setDataSource(context.applicationContext, uri)
+            ImportedAlarmSounds.setDataSource(context, media, uri)
             media.setOnPreparedListener {
                 it.isLooping = loop
                 it.start()
